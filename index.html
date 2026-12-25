@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#12233B">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Campus Diary</title>
+<style>
+:root{--ink:#12233B;--acc:#D9480F;--bg:#e8eef4;--card:#fff;--mut:#5b6b7e;--ln:#d5dde6}
+@media(prefers-color-scheme:dark){:root{--ink:#e9eef5;--bg:#0f1a2a;--card:#182638;--mut:#9fb0c3;--ln:#2a3b52}}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Bricolage Grotesque",system-ui,sans-serif;color:var(--ink);padding-bottom:calc(70px + env(safe-area-inset-bottom));
+background:var(--bg) repeating-linear-gradient(0deg,transparent 0 23px,rgba(120,150,180,.15) 23px 24px)}
+main{max-width:640px;margin:auto;padding:16px}
+.card{background:var(--card);border-radius:8px;padding:14px;margin:0 0 12px;border:1px solid var(--ln)}
+h2,h3{margin:.2em 0 .5em}
+input,select,textarea,button{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px solid var(--ln);padding:6px 10px;background:var(--card);color:var(--ink);max-width:100%}
+textarea{width:100%;min-height:160px;line-height:24px;background-image:repeating-linear-gradient(transparent 0 23px,var(--ln) 23px 24px)}
+button{cursor:pointer}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--ln);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;min-height:56px;background:none}
+nav button.on{color:var(--acc);font-weight:700}
+.seg{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}.seg button.on{background:var(--ink);color:var(--card)}
+.bar{height:10px;background:var(--ln);border-radius:5px;position:relative;margin:4px 0}
+.bar i{display:block;height:100%;border-radius:5px;background:var(--acc)}
+.bar b{position:absolute;top:-3px;width:2px;height:16px;background:var(--ink)}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.mut{color:var(--mut);font-size:14px}.red{color:#c0262d}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:var(--ink);color:var(--card);padding:10px 16px;border-radius:8px;display:none}
+@media(prefers-reduced-motion:no-preference){.card{transition:box-shadow .2s}}
+</style></head><body>
+<main id="app"></main><div id="toast"></div>
+<nav id="nav"></nav>
+<script>
+const KEY="campusDiary.v1";
+const DEF={profile:{name:"",college:"",branch:"",sem:"",goal:10},target:75,
+ subjects:["Maths","Physics","Programming"],classes:[],att:{},base:{},diary:{},
+ exams:[],sems:[{name:"Semester 1",courses:[]}],
+ scale:{"A+":9,"A":8,"B+":7,"B":6,"C":5,"P":4,"F":0},cA:9.5,cB:0,rem:[]};
+let S=load(),tab="home",sub={},sel=today(),confirmKey=null;
+function load(){try{return Object.assign({},DEF,JSON.parse(localStorage.getItem(KEY)||"{}"))}catch(e){return structuredClone(DEF)}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("Could not save")}}
+function today(){const d=new Date();return d.toISOString().slice(0,10).replace(/.*/,()=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10))}
+function toast(t){const e=document.getElementById("toast");e.textContent=t;e.style.display="block";setTimeout(()=>e.style.display="none",2200)}
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>\"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const DAYS=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const dow=d=>(new Date(d+"T00:00").getDay()+6)%7;
+const daysTo=d=>Math.round((new Date(d+"T00:00")-new Date(today()+"T00:00"))/864e5);
+
+// ---- calculations
+function counts(sub){let a=0,t=0;const b=S.base[sub]||{a:0,t:0};a=+b.a||0;t=+b.t||0;
+ for(const d in S.att)for(const id in S.att[d]){const c=S.classes.find(x=>x.id==id);
+  if(c&&c.subject==sub){const v=S.att[d][id];if(v=="P"){a++;t++}else if(v=="A")t++}}return{a,t}}
+function advice(a,t,tg){if(!t)return"No classes counted yet.";const p=a*100/t;
+ if(p>=tg){const n=Math.floor(a*100/tg-t);return n<=0?"You are exactly at the limit. Do not miss the next class.":`You can miss ${n} more class${n>1?"es":""}.`}
+ if(tg>=100)return"Target not reachable.";const m=Math.ceil((tg*t-100*a)/(100-tg));return`Attend the next ${m} class${m>1?"es":""} in a row.`}
+function sgpa(courses){let c=0,p=0;courses.forEach(x=>{const g=S.scale[x.grade];if(g!==undefined&&+x.credits>0){c+=+x.credits;p+=x.credits*g}});return{c,p,v:c?p/c:null}}
+function cgpa(){let c=0,p=0;S.sems.forEach(s=>{const r=sgpa(s.courses);c+=r.c;p+=r.p});return{c,p,v:c?p/c:null}}
+const pct=g=>Math.max(0,Math.min(100,g*S.cA+ +S.cB));
+function streak(){let n=0,d=new Date();while(true){const k=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+ if(S.diary[k]&&(S.diary[k].text||"").trim())n++;else if(k!=today())break;else{d.setDate(d.getDate()-1);continue}d.setDate(d.getDate()-1)}return n}
+function nextDue(r){if(r.repeat=="daily")return today();if(r.repeat=="weekly"){return dow(r.date)==dow(today())?today():r.date}return r.date}
+
+// ---- views
+const bar=(p,t)=>`<div class="bar"><i style="width:${Math.min(100,p)}%"></i>${t?`<b style="left:${t}%"></b>`:""}</div>`;
+const seg=(k,opts)=>`<div class="seg">${opts.map(o=>`<button data-act="sub" data-k="${k}" data-v="${o}" class="${(sub[k]||opts[0])==o?"on":""}">${o}</button>`).join("")}</div>`;
+const cf=(key,label,act,extra="")=>confirmKey==key?`<button class="p" data-act="${act}" ${extra}>Tap again to confirm</button>`:`<button data-act="ask" data-key="${key}">${label}</button>`;
+
+function home(){const t=today(),cl=S.classes.filter(c=>c.days.includes(dow(t))).sort((a,b)=>a.start.localeCompare(b.start));
+ if(!S.classes.length&&!S.exams.length&&!Object.keys(S.diary).length)
+  return`<div class="card"><h2>Get started</h2><p>Add your timetable in Classes, your exams in Exams, and write your first diary entry.</p></div>`;
+ const ex=S.exams.filter(e=>daysTo(e.date)>=0).sort((a,b)=>a.date.localeCompare(b.date))[0];
+ const low=S.subjects.map(s=>({s,...counts(s)})).filter(x=>x.t&&x.a*100/x.t<S.target);
+ const rem=S.rem.filter(r=>!r.done&&r.date<=t||r.repeat!="none"&&r.doneOn!=t&&nextDue(r)==t);
+ const c=cgpa();
+ return`<div class="card"><h3>Today's classes</h3>${cl.map(x=>`<div>${x.start} ${esc(x.subject)} <span class="mut">${S.att[t]?.[x.id]||"not marked"}</span></div>`).join("")||'<p class="mut">No classes today.</p>'}</div>
+ <div class="card"><h3>Next exam</h3>${ex?`<h2>${daysTo(ex.date)} days to go</h2>${esc(ex.name)}`:'<p class="mut">No upcoming exams.</p>'}</div>
+ <div class="card"><h3>Below target</h3>${low.map(x=>`<div><b>${esc(x.s)}</b> ${Math.round(x.a*100/x.t)}%<br><span class="mut">${advice(x.a,x.t,S.target)}</span></div>`).join("")||'<p class="mut">All good.</p>'}</div>
+ <div class="card"><h3>Reminders due</h3>${rem.map(r=>esc(r.title)).join("<br>")||'<p class="mut">Nothing due.</p>'}</div>
+ <div class="card"><h3>Diary streak</h3><h2>${streak()} days</h2></div>
+ <div class="card"><h3>CGPA</h3><h2>${c.v==null?"–":c.v.toFixed(2)}</h2></div>`}
+
+function diary(){const d=S.diary[sel]||{mood:"",text:"",notes:["","",""]};const moods=["😞","😕","😐","🙂","😄"];
+ const mk=new Date().toISOString().slice(0,7),ent=Object.keys(S.diary).filter(k=>S.diary[k].text).length;
+ return`<div class="card"><div class="row"><input type="date" id="dd" value="${sel}" max="${today()}">
+ ${moods.map(m=>`<button data-act="mood" data-v="${m}" class="${d.mood==m?"p":""}">${m}</button>`).join("")}</div>
+ <textarea id="dt" placeholder="Write about your day…">${esc(d.text)}</textarea>
+ ${["What did you learn?","Doubts or problems","Plan for tomorrow"].map((q,i)=>`<label class="mut">${q}</label><input style="width:100%" class="dn" data-i="${i}" value="${esc(d.notes[i]||"")}">`).join("")}
+ <p class="mut">Autosaved.</p></div>
+ <div class="card"><h3>Stats</h3>Streak: ${streak()} days · Entries: ${ent}</div>`}
+
+function classes(){const v=sub.cl||"Attendance";let h=seg("cl",["Attendance","Timetable"]);
+ if(v=="Timetable"){h+=`<div class="card"><h3>Add class</h3><div class="row"><select id="cs">${S.subjects.map(s=>`<option>${esc(s)}</option>`).join("")}</select>
+ <input type="time" id="c1"><input type="time" id="c2"><input id="cr" placeholder="Room"></div>
+ <div class="row">${DAYS.map((d,i)=>`<label><input type="checkbox" class="cd" value="${i}"> ${d}</label>`).join("")}</div><button class="p" data-act="addc">Add class</button></div>`;
+  const ds=sub.day??dow(today());h+=`<div class="seg">${DAYS.map((d,i)=>`<button data-act="day" data-v="${i}" class="${ds==i?"on":""}">${d}</button>`).join("")}</div>`;
+  S.classes.filter(c=>c.days.includes(+ds)).sort((a,b)=>a.start.localeCompare(b.start)).forEach(c=>h+=`<div class="card">${c.start}–${c.end} <b>${esc(c.subject)}</b> ${esc(c.room||"")} ${cf("dc"+c.id,"Delete","delc",`data-id="${c.id}"`)}</div>`);return h}
+ const cl=S.classes.filter(c=>c.days.includes(dow(sel)));
+ h+=`<div class="card"><div class="row"><input type="date" id="ad" value="${sel}" max="${today()}"><button data-act="allp">Mark all present</button></div>
+ ${cl.map(c=>{const cur=S.att[sel]?.[c.id];return`<div class="row"><span style="min-width:120px">${esc(c.subject)} ${c.start}</span>${[["P","Present"],["A","Absent"],["C","Cancelled"]].map(([k,l])=>`<button data-act="mark" data-id="${c.id}" data-v="${k}" class="${cur==k?"p":""}">${l}</button>`).join("")}</div>`}).join("")||'<p class="mut">No classes on this day.</p>'}</div>
+ <div class="card"><div class="row">Minimum % <input type="number" id="tg" value="${S.target}" style="width:80px"></div>`;
+ let TA=0,TT=0;S.subjects.forEach(s=>{const {a,t}=counts(s);TA+=a;TT+=t;const p=t?a*100/t:0;
+  h+=`<div><b>${esc(s)}</b> ${t?p.toFixed(1)+"%":"–"} <span class="mut">(${a}/${t})</span>${bar(p,S.target)}<div class="mut">${advice(a,t,S.target)}</div>
+  <div class="row mut">Before app: <input type="number" class="bs" data-s="${esc(s)}" data-f="a" value="${S.base[s]?.a||0}" style="width:70px"> of <input type="number" class="bs" data-s="${esc(s)}" data-f="t" value="${S.base[s]?.t||0}" style="width:70px"></div></div>`});
+ return h+`<h3>Overall ${TT?(TA*100/TT).toFixed(1)+"%":"–"}</h3></div>`}
+
+function exams(){const v=sub.ex||"Exams";let h=seg("ex",["Exams","CGPA"]);
+ if(v=="Exams"){h+=`<div class="card"><div class="row"><input id="en" placeholder="Exam name"><input type="date" id="ed"><input type="time" id="et"><input id="ev" placeholder="Venue"></div><button class="p" data-act="adde">Add exam</button></div>`;
+  const all=[...S.exams].sort((a,b)=>a.date.localeCompare(b.date)),up=all.filter(e=>daysTo(e.date)>=0),past=all.filter(e=>daysTo(e.date)<0);
+  if(up[0])h+=`<div class="card"><h1 style="margin:0;color:var(--acc)">${daysTo(up[0].date)}</h1>days to go · ${esc(up[0].name)}</div>`;
+  up.forEach(e=>{const n=daysTo(e.date);h+=`<div class="card"><b>${esc(e.name)}</b> ${e.date} ${e.time||""} ${esc(e.venue||"")} <span class="mut">${n==0?"Today":n==1?"Tomorrow":n+" days"}</span> ${cf("de"+e.id,"Delete","dele",`data-id="${e.id}"`)}</div>`});
+  if(past.length)h+=`<details class="card"><summary>Past exams (${past.length})</summary>${past.map(e=>esc(e.name)+" "+e.date).join("<br>")}</details>`;return h}
+ const c=cgpa();
+ S.sems.forEach((s,si)=>{const r=sgpa(s.courses);h+=`<div class="card"><h3>${esc(s.name)} · SGPA ${r.v==null?"–":r.v.toFixed(2)}</h3>
+  ${s.courses.map((x,ci)=>`<div class="row">${esc(x.name)} · ${x.credits} cr · ${x.grade} <button data-act="delcourse" data-s="${si}" data-c="${ci}">✕</button></div>`).join("")}
+  <div class="row"><input class="cn" placeholder="Course"><input class="cc" type="number" placeholder="Credits" style="width:90px"><select class="cg">${Object.keys(S.scale).map(g=>`<option>${g}</option>`).join("")}</select><button class="p" data-act="addcourse" data-s="${si}">Add</button></div></div>`});
+ h+=`<button data-act="addsem">Add semester</button><div class="card"><h2>CGPA ${c.v==null?"–":c.v.toFixed(2)}</h2>
+ ${c.v!=null?`Percentage: ${pct(c.v).toFixed(1)}% <span class="mut">(CGPA × ${S.cA} + ${S.cB}; universities differ)</span>`:""}
+ <div class="row">A <input type="number" step=".1" id="ca" value="${S.cA}" style="width:80px"> B <input type="number" step=".1" id="cb" value="${S.cB}" style="width:80px"></div></div>
+ <div class="card"><h3>Target planner</h3><div class="row">Target CGPA <input type="number" step=".01" id="pt" style="width:90px"> Credits left <input type="number" id="pl" style="width:90px"><button data-act="plan">Calculate</button></div><div id="pr"></div></div>`;return h}
+
+function more(){const v=sub.mo||"Reminders";let h=seg("mo",["Reminders","Setup"]);
+ if(v=="Reminders"){h+=`<div class="card"><div class="row"><input id="rt" placeholder="Title"><input type="date" id="rd" value="${today()}"><input type="time" id="rm">
+ <select id="rr"><option value="none">No repeat</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></div><button class="p" data-act="addr">Add reminder</button>
+ <p class="mut">Alerts only work reliably while the app is open.</p></div>`;
+  S.rem.forEach(r=>{const od=!r.done&&r.repeat=="none"&&r.date<today();h+=`<div class="card ${od?"red":""}">${r.done?"✓ ":""}<b>${esc(r.title)}</b> ${r.date} ${r.time||""} <span class="mut">${r.repeat}</span>
+  <div class="row">${r.done?"":`<button data-act="doner" data-id="${r.id}">Done</button>`}${cf("dr"+r.id,"Delete","delr",`data-id="${r.id}"`)}</div></div>`});return h}
+ const p=S.profile;h+=`<div class="card"><h3>Profile</h3>${["name","college","branch","sem"].map(k=>`<input class="pf" data-k="${k}" placeholder="${k}" value="${esc(p[k])}" style="width:100%;margin:3px 0">`).join("")}
+ Weekly study goal (h) <input class="pf" data-k="goal" type="number" value="${p.goal}" style="width:80px"></div>
+ <div class="card"><h3>Subjects</h3>${S.subjects.map((s,i)=>`<div class="row"><input class="sn" data-i="${i}" value="${esc(s)}">${cf("ds"+i,"Delete","dels",`data-i="${i}"`)}</div>`).join("")}
+ <div class="row"><input id="ns" placeholder="New subject"><button data-act="adds">Add</button></div></div>
+ <div class="card"><h3>Backup</h3><textarea id="bk" style="min-height:90px">${esc(JSON.stringify(S))}</textarea>
+ <div class="row"><button data-act="copy">Copy</button>${cf("restore","Restore from box","restore")}</div></div>
+ <div class="card"><h3>Cloud sync</h3><p class="mut">Not configured. Everything stays on this device.</p></div>`;return h}
+
+function render(){const v={home,diary,classes,exams,more}[tab]();$("#app").innerHTML=v;
+ $("#nav").innerHTML=[["home","🏠","Home"],["diary","📓","Diary"],["classes","🕘","Classes"],["exams","📝","Exams"],["more","⋯","More"]].map(([k,i,l])=>`<button data-act="tab" data-v="${k}" class="${tab==k?"on":""}">${i}<br><small>${l}</small></button>`).join("")}
+
+// ---- events
+const uid=()=>Date.now()+Math.floor(Math.random()*1e3);
+document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(!b)return;const a=b.dataset.act,D=b.dataset;let r=true;
+ if(a!="ask"&&a!="tab"&&a!="sub")confirmKey=null;
+ switch(a){
+ case"tab":tab=D.v;confirmKey=null;break;case"sub":sub[D.k]=D.v;break;case"ask":confirmKey=D.key;break;
+ case"mood":{const d=S.diary[sel]||(S.diary[sel]={mood:"",text:"",notes:["","",""]});d.mood=d.mood==D.v?"":D.v;save();break}
+ case"day":sub.day=+D.v;break;
+ case"addc":{const days=[...document.querySelectorAll(".cd:checked")].map(x=>+x.value);if(!$("#c1").value||!$("#c2").value||!days.length){toast("Add times and days");r=false;break}
+  S.classes.push({id:uid(),subject:$("#cs").value,start:$("#c1").value,end:$("#c2").value,room:$("#cr").value,days});save();toast("Class added");break}
+ case"delc":S.classes=S.classes.filter(c=>c.id!=D.id);save();break;
+ case"mark":{const m=S.att[sel]||(S.att[sel]={});m[D.id]=m[D.id]==D.v?undefined:D.v;if(!m[D.id])delete m[D.id];save();break}
+ case"allp":{const m=S.att[sel]||(S.att[sel]={});S.classes.filter(c=>c.days.includes(dow(sel))).forEach(c=>m[c.id]="P");save();break}
+ case"adde":if(!$("#en").value||!$("#ed").value){toast("Name and date needed");r=false;break}
+  S.exams.push({id:uid(),name:$("#en").value,date:$("#ed").value,time:$("#et").value,venue:$("#ev").value});save();break;
+ case"dele":S.exams=S.exams.filter(x=>x.id!=D.id);save();break;
+ case"addsem":S.sems.push({name:"Semester "+(S.sems.length+1),courses:[]});save();break;
+ case"addcourse":{const w=b.parentElement,n=w.querySelector(".cn").value,c=+w.querySelector(".cc").value;if(!n||!(c>0)){toast("Enter course and credits");r=false;break}
+  S.sems[D.s].courses.push({name:n,credits:c,grade:w.querySelector(".cg").value});save();break}
+ case"delcourse":S.sems[D.s].courses.splice(D.c,1);save();break;
+ case"plan":{const t=+$("#pt").value,L=+$("#pl").value,c=cgpa();r=false;let m;
+  if(!L)m="Enter credits left.";else{const q=(t*(c.c+L)-c.p)/L;m=q<=0?"Already secured.":q>Math.max(...Object.values(S.scale))?"Not reachable.":`Required SGPA: ${q.toFixed(2)}`}
+  $("#pr").textContent=m;break}
+ case"addr":if(!$("#rt").value){toast("Add a title");r=false;break}
+  S.rem.push({id:uid(),title:$("#rt").value,date:$("#rd").value,time:$("#rm").value,repeat:$("#rr").value,done:false});save();break;
+ case"doner":{const x=S.rem.find(y=>y.id==D.id);if(x.repeat=="none")x.done=true;else x.doneOn=today();save();break}
+ case"delr":S.rem=S.rem.filter(x=>x.id!=D.id);save();break;
+ case"adds":if($("#ns").value){S.subjects.push($("#ns").value);save()}break;
+ case"dels":S.subjects.splice(D.i,1);save();break;
+ case"copy":navigator.clipboard?.writeText($("#bk").value).then(()=>toast("Copied"),()=>toast("Copy failed"));r=false;break;
+ case"restore":try{S=Object.assign({},DEF,JSON.parse($("#bk").value));save();toast("Restored")}catch(x){toast("Invalid JSON")}break}
+ if(r)render()});
+document.addEventListener("input",e=>{const t=e.target;
+ if(t.id=="dt"||t.classList.contains("dn")){const d=S.diary[sel]||(S.diary[sel]={mood:"",text:"",notes:["","",""]});
+  if(t.id=="dt")d.text=t.value;else d.notes[t.dataset.i]=t.value;save()}
+ else if(t.classList.contains("bs")){(S.base[t.dataset.s]||(S.base[t.dataset.s]={a:0,t:0}))[t.dataset.f]=+t.value;save()}
+ else if(t.classList.contains("pf")){S.profile[t.dataset.k]=t.value;save()}
+ else if(t.classList.contains("sn")){S.subjects[t.dataset.i]=t.value;save()}});
+document.addEventListener("change",e=>{const t=e.target;
+ if(t.id=="dd"||t.id=="ad"){if(t.value&&t.value<=today()){sel=t.value;render()}}
+ else if(t.id=="tg"){S.target=Math.min(99,Math.max(1,+t.value||75));save();render()}
+ else if(t.id=="ca"||t.id=="cb"){S.cA=+$("#ca").value;S.cB=+$("#cb").value;save();render()}});
+// reminder alerts every 30s while open
+setInterval(()=>{const n=new Date(),hm=n.toTimeString().slice(0,5);
+ S.rem.forEach(r=>{if(!r.done&&r.time==hm&&nextDue(r)==today()&&r.doneOn!=today()&&r._f!=today()+hm){r._f=today()+hm;toast("⏰ "+r.title)}})},30000);
+if("serviceWorker"in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});
+render();
+</script></body></html>
